@@ -1,0 +1,21 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongodb/mongodb-atlas-local:8.0
+    container_name: mongo-atlas-local
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGODB_INITDB_DATABASE=pdf_db
+
+  api:
+    build: .
+    container_name: pdf-api
+    ports:
+      - "3000:3000"
+    depends_on:
+      - mongodb
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017
+      - DB_NAME=pdf_db

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>MongoDB PDF Performance Tester</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; max-width: 800px; margin: auto; }
+        .card { border: 1px solid #ccc; padding: 20px; margin-bottom: 20px; border-radius: 8px; }
+        .metrics { background: #1e1e1e; color: #00ff00; padding: 15px; font-family: monospace; border-radius: 5px; white-space: pre-wrap; }
+        input, button { padding: 10px; margin: 5px 0; }
+        button { cursor: pointer; background: #00684a; color: white; border: none; border-radius: 4px; }
+        .checkbox-group { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+    </style>
+</head>
+<body>
+
+    <h2>MongoDB Atlas-Local: BinData Performance Tester</h2>
+
+    <div class="card">
+        <h3>1. Upload PDF (Auto-Incrementing ID)</h3>
+        <form id="uploadForm">
+            <input type="file" id="pdfFile" accept="application/pdf" required><br>
+            <input type="text" id="sessionId" placeholder="sessionId (optional)"><br>
+            <button type="submit">Upload and Measure Latency</button>
+        </form>
+    </div>
+    <div class="card">
+        <h3>3. Full-Text Atlas Search (Fuzzy Autocomplete)</h3>
+        <input type="text" id="searchInput" placeholder="Search by file name (e.g., 'marrige cert')..." style="width: 100%; padding: 10px; box-sizing: border-box;">
+        <div id="searchResults" class="metrics" style="margin-top: 10px; display: none;"></div>
+    </div>
+    <div class="card">
+        <h3>2. Fetch / Reconstruct PDF</h3>
+        <form id="fetchForm">
+            <input type="text" id="fetchDocId" placeholder="Auto-generated ID (e.g., 1)" required><br>
+            <div class="checkbox-group">
+                <input type="checkbox" id="downloadToggle">
+                <label for="downloadToggle">Reconstruct and Download PDF</label>
+            </div>
+            <button type="submit">Fetch Data</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h3>Performance Metrics Output</h3>
+        <div id="output" class="metrics">Waiting for operation...</div>
+    </div>
+
+    <script>
+        const outputElement = document.getElementById('output');
+
+        // UPLOAD LOGIC
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            outputElement.innerText = "Uploading...";
+            
+            const formData = new FormData();
+            formData.append('pdfFile', document.getElementById('pdfFile').files[0]);
+            formData.append('sessionId', document.getElementById('sessionId').value);
+
+            const res = await fetch('/api/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            outputElement.innerText = JSON.stringify(data, null, 2);
+        });
+
+        // FETCH LOGIC
+        document.getElementById('fetchForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            outputElement.innerText = "Fetching...";
+            
+            const docId = document.getElementById('fetchDocId').value;
+            const download = document.getElementById('downloadToggle').checked;
+            
+            const start = performance.now();
+            const res = await fetch(`/api/documents/${docId}?download=${download}`);
+
+            if (download) {
+                if (!res.ok) {
+                    outputElement.innerText = "Error: Document not found.";
+                    return;
+                }
+                // Handle raw file blob
+                const blob = await res.blob();
+                const end = performance.now();
+                
+                // Create a temporary link to trigger the browser download
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `reconstructed_doc_${docId}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                
+                outputElement.innerText = `PDF Reconstructed and Downloaded successfully!\nTotal Round-Trip Latency: ${(end - start).toFixed(2)} ms`;
+            } else {
+                // Handle JSON metrics
+                const data = await res.json();
+                outputElement.innerText = JSON.stringify(data, null, 2);
+            }
+        });
+
+        // ATLAS SEARCH LOGIC (Debounced for performance)
+        const searchInput = document.getElementById('searchInput');
+        const searchResults = document.getElementById('searchResults');
+        let searchTimeout;
+
+        searchInput.addEventListener('input', (e) => {
+            const query = e.target.value;
+            clearTimeout(searchTimeout);
+
+            if (query.length < 2) {
+                searchResults.style.display = 'none';
+                return;
+            }
+
+            // Wait 300ms after user stops typing before making API call
+            searchTimeout = setTimeout(async () => {
+                searchResults.style.display = 'block';
+                searchResults.innerText = "Searching...";
+
+                try {
+                    const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+                    const data = await res.json();
+                    
+                    if (data.results && data.results.length > 0) {
+                        let outputStr = `Search Latency: ${data.latencyMs}\n\n`;
+                        data.results.forEach(doc => {
+                            outputStr += `[ID: ${doc.documentId}] ${doc.fileName} (Score: ${doc.score.toFixed(2)})\n`;
+                        });
+                        searchResults.innerText = outputStr;
+                    } else {
+                        searchResults.innerText = `Search Latency: ${data.latencyMs}\nNo results found for "${query}".`;
+                    }
+                } catch (err) {
+                    searchResults.innerText = "Search error occurred.";
+                }
+            }, 300);
+        });
+    </script>
+</body>
+</html>
